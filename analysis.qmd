@@ -1,0 +1,176 @@
+---
+title: "Crypto Markets"
+author: "Emma Caetano"
+execute:
+  echo: false
+---
+
+```{r}
+#| message: false
+library(tidyverse)
+library(arrow)
+```
+
+```{r}
+schema(open_dataset("data/daily_prices.parquet"))
+```
+
+```{r}
+open_dataset("data/daily_prices.parquet") |>
+  slice_sample(n = 10) |>
+  collect()
+```
+
+```{r}
+open_dataset("data/daily_prices.parquet") |>
+  collect() |>
+  filter(date_raw >= "2025-01-01") |>
+  group_by(coin_id) |>
+  summarize(avg_market_cap = mean(market_cap_usd, na.rm = TRUE)) |>
+  arrange(desc(avg_market_cap))
+```
+
+```{r}
+open_dataset("data/daily_prices.parquet") |>
+  collect() |>
+  write_dataset("data/prices_by_coin", partitioning = "coin_id")
+```
+
+```{r}
+prices <- open_dataset("data/daily_prices.parquet") |>
+  collect()
+
+metadata <- open_dataset("data/coin_metadata.parquet") |>
+  collect()
+
+categories <- open_dataset("data/categories.parquet") |>
+  collect()
+
+categories
+```
+
+```{r}
+metadata |> 
+  select(coin_id, coin_name, launch_date) |> 
+  print(n = 22)
+```
+
+```{r}
+metadata <- metadata |> 
+  mutate(launch_date_parsed = parse_date_time(launch_date, orders = c("mdy", "ymd")) |> as_date())
+
+metadata |> 
+  select(coin_name, launch_date, launch_date_parsed) |> 
+  arrange(launch_date_parsed) |> 
+  print(n = 22)
+```
+
+```{r}
+prices |> 
+  filter(coin_id == "btc") |> 
+  mutate(date = as_date(date_raw)) |> 
+  ggplot(aes(x = date, y = price_usd)) +
+  geom_line() +
+  labs(
+    title = "Bitcoin Daily Price",
+    x = "Date",
+    y = "Price (USD)"
+  )
+```
+
+```{r}
+prices |> 
+  filter(coin_id == "btc") |> 
+  mutate(
+    date = as_date(date_raw),
+    market_cap_trillions = market_cap_usd / 1e12
+  ) |> 
+  ggplot(aes(x = date, y = market_cap_trillions)) +
+  geom_line() +
+  labs(
+    title = "Bitcoin Market Cap Over Time",
+    x = "Date",
+    y = "Market Cap (Trillions USD)"
+  )
+```
+
+```{r}
+prices |> 
+  mutate(market_cap_billions = market_cap_usd / 1e9) |> 
+  ggplot(aes(x = market_cap_billions, y = fct_reorder(coin_id, market_cap_billions, median, na.rm = TRUE))) +
+  geom_boxplot() +
+  scale_x_log10() +
+  labs(
+    title = "Market Cap Comparison Across Coins",
+    x = "Market Cap (Billions USD, log scale)",
+    y = "Coin"
+  )
+```
+
+```{r}
+#| cache: true
+prices <- open_dataset("data/daily_prices.parquet") |>
+  collect()
+
+metadata <- open_dataset("data/coin_metadata.parquet") |>
+  collect()
+
+categories <- open_dataset("data/categories.parquet") |>
+  collect()
+
+crypto <- prices |> 
+  left_join(metadata, by = "coin_id") |> 
+  left_join(categories |> rename(category_description = description), by = "category_id") |> 
+  mutate(date = as_date(date_raw))
+```
+
+```{r}
+crypto |> 
+  group_by(date) |> 
+  summarize(total_market_cap_trillions = sum(market_cap_usd, na.rm = TRUE) / 1e12) |> 
+  ggplot(aes(x = date, y = total_market_cap_trillions)) +
+  geom_line() +
+  labs(
+    title = "Total Crypto Market Cap Over Time",
+    x = "Date",
+    y = "Total Market Cap (Trillions USD)"
+  )
+```
+
+```{r}
+crypto |> 
+  group_by(date, category_name) |> 
+  summarize(total_market_cap_trillions = sum(market_cap_usd, na.rm = TRUE) / 1e12, .groups = "drop") |> 
+  ggplot(aes(x = date, y = total_market_cap_trillions, color = category_name)) +
+  geom_line() +
+  labs(
+    title = "Crypto Market Cap Over Time by Category",
+    x = "Date",
+    y = "Market Cap (Trillions USD)",
+    color = "Category"
+  )
+```
+
+```{r}
+crypto |> 
+  group_by(date, category_name) |> 
+  summarize(market_cap = sum(market_cap_usd, na.rm = TRUE), .groups = "drop") |> 
+  mutate(category_name = fct_reorder(category_name, market_cap, median, .desc = TRUE)) |> 
+  ggplot(aes(x = date, y = market_cap, fill = category_name)) +
+  geom_area(position = "fill") +
+  geom_vline(xintercept = as_date("2022-05-09"), linetype = "dashed", color = "grey30") +
+  geom_vline(xintercept = as_date("2022-11-09"), linetype = "dashed", color = "grey30") +
+  annotate("text", x = as_date("2022-05-09"), y = 0.95, label = "Luna/UST Crash", angle = 90, vjust = -0.5, size = 3) +
+  annotate("text", x = as_date("2022-11-09"), y = 0.95, label = "FTX Collapse", angle = 90, vjust = -0.5, size = 3) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_viridis_d() +
+  labs(
+    title = "Cryptocurrency Market Cap Share by Category",
+    subtitle = "Daily percentage share of total crypto market capitalization (2018–2026)",
+    x = "Date",
+    y = "Share of Total Market Cap",
+    fill = "Category",
+    caption = "Source: CoinGecko daily crypto market dataset"
+  ) +
+  theme_minimal()
+```
